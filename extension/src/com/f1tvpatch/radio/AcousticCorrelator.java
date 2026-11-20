@@ -63,7 +63,8 @@ final class AcousticCorrelator {
         }
     }
 
-    static final long WINDOW_MS = 30_000L;
+    // 15 s: the 2026-11-20 live recording (Grand Prix Radio) gave the right lag on the side signal even with 10 s windows
+    static final long WINDOW_MS = 15_000L;
     /** Why the last call gave no estimate (for the log): settling after a change, or too little audio. */
     static volatile String lastSkip = "";
     static final long MAX_LAG_MS = 10_000L;

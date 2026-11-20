@@ -68,6 +68,8 @@ public final class RadioPatch {
     private static final long ADJUST_PLAUSIBLE_MIN_MS = -20_000L;
     private static final long ADJUST_PLAUSIBLE_MAX_MS = 5_000L;
     private static final long ANCHOR_RANGE_MS = 8_000L;
+    private static final long MANUAL_TRUST_RANGE_MS = 1_500L;
+    private boolean manualNudgeThisSession;
     private static final ExecutorService ACOUSTIC_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "radio-acoustic-sync");
         thread.setDaemon(true);
@@ -477,9 +479,12 @@ public final class RadioPatch {
 
     /** Remote nudge: positive = more delay (radio later). Moves the adjustment, or the manual delay. */
     void nudge(long deltaMs) {
-        if (autoSync && acoustic && !acousticSuspended) {
-            acousticSuspended = true;
-            L.i("acoustic sync suspended for this session (manual nudge)");
+        // A nudge by hand is the new starting point: the acoustic sync keeps measuring and may still
+        // fine-tune, but only close to what was set by hand (MANUAL_TRUST_RANGE_MS)
+        if (autoSync && acoustic) {
+            manualNudgeThisSession = true;
+            decider.reset();
+            L.i("acoustic sync restarted around the manual nudge");
         }
         if (autoSync) {
             setAdjust(adjustMs + deltaMs);
@@ -752,7 +757,7 @@ public final class RadioPatch {
         long corrected = adjustMs - lag;
         boolean anchored = prefs.contains(KEY_ANCHOR_MS);
         long anchor = prefs.getLong(KEY_ANCHOR_MS, 0L);
-        boolean plausible = anchored ? Math.abs(corrected - anchor) <= ANCHOR_RANGE_MS
+        boolean plausible = anchored ? Math.abs(corrected - anchor) <= (manualNudgeThisSession ? MANUAL_TRUST_RANGE_MS : ANCHOR_RANGE_MS)
                 : corrected >= ADJUST_PLAUSIBLE_MIN_MS && corrected <= ADJUST_PLAUSIBLE_MAX_MS;
         if (!plausible) {
             L.w("acoustic correction refused: lagMs=" + lag + " would make adjustMs=" + corrected

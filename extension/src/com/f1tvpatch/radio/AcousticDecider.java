@@ -13,7 +13,8 @@ import java.util.Locale;
  * No Android types in here, so the same code runs in the test bench on recorded audio.
  */
 final class AcousticDecider {
-    static final int MIN_COUNT = 8;
+    // Four 15 s curves: the first correction some 45 s after the radio starts instead of 95 s
+    static final int MIN_COUNT = 4;
     static final int RESYNC_MIN_COUNT = 4;
     // Chosen on a real race replay (2026-11-14 bench: two commentary tracks over the same circuit
     // sound, one MP3-coded like the radio; and pairs of unrelated stretches as the "nothing in common"
