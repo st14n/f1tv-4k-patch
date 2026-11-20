@@ -70,6 +70,8 @@ public final class RadioPatch {
     private static final long ANCHOR_RANGE_MS = 8_000L;
     private static final long MANUAL_TRUST_RANGE_MS = 1_500L;
     private boolean manualNudgeThisSession;
+    private long refusedLagMs;
+    private int refusedCount;
     private static final ExecutorService ACOUSTIC_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "radio-acoustic-sync");
         thread.setDaemon(true);
@@ -759,7 +761,20 @@ public final class RadioPatch {
         long anchor = prefs.getLong(KEY_ANCHOR_MS, 0L);
         boolean plausible = anchored ? Math.abs(corrected - anchor) <= (manualNudgeThisSession ? MANUAL_TRUST_RANGE_MS : ANCHOR_RANGE_MS)
                 : corrected >= ADJUST_PLAUSIBLE_MIN_MS && corrected <= ADJUST_PLAUSIBLE_MAX_MS;
-        if (!plausible) {
+        // The same lag found again and again: a real jump of the radio, not a false match (2026-11-20: 8.4 s,
+        // refused for minutes because of an old hand-set anchor)
+        boolean repeated = !plausible && refusedCount > 0 && Math.abs(lag - refusedLagMs) <= 300L;
+        refusedCount = repeated ? refusedCount + 1 : (!plausible ? 1 : 0);
+        refusedLagMs = lag;
+        boolean acceptJump = !plausible && refusedCount >= 3
+                && corrected >= ADJUST_PLAUSIBLE_MIN_MS && corrected <= ADJUST_PLAUSIBLE_MAX_MS;
+        if (acceptJump) {
+            L.i("acoustic jump accepted: lagMs=" + lag + " found " + refusedCount + " times in a row");
+            prefs.edit().putLong(KEY_ANCHOR_MS, corrected).apply();
+            manualNudgeThisSession = false;
+            refusedCount = 0;
+        }
+        if (!plausible && !acceptJump) {
             L.w("acoustic correction refused: lagMs=" + lag + " would make adjustMs=" + corrected
                     + (anchored ? " (too far from the hand-set " + anchor + ")" : " (not a plausible radio latency)"));
             decider.reset();
