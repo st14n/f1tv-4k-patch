@@ -106,6 +106,54 @@ info "Decompiling base.apk with apktool..."
 apktool d -f -o "${DECOMPILED}" "${BASE_APK}" >/dev/null 2>&1 || die "apktool decompile failed"
 ok "Decompiled successfully"
 
+# ─── Disable the PAIRIP Play licence check (always) ─────────────────────────
+#
+# From 3.0.51 Google Play wraps F1TV in PAIRIP: the manifest's application
+# becomes com.pairip.application.Application, whose attachBaseContext() calls
+# LicenseClient.checkLicense() before the real TvApplication starts. That asks
+# the Play licensing service whether this Play account got the app from Play;
+# when the answer is not "licensed" (sideloaded, no Play Store, Fire TV, an
+# account that never installed F1TV) it opens LicenseActivity and sends the
+# user to the Play Store, so the patched app never starts (upstream #25, #27).
+# This build only carries the licence check (no PAIRIP VM/native core), so:
+#   1. the manifest's application goes back to the real one (the wrapper's
+#      superclass, com.avs.f1.TvApplication), and
+#   2. checkLicense() returns at once, in case anything else still calls it.
+PAIRIP_APP="$(find "${DECOMPILED}" -path '*/com/pairip/application/Application.smali' -print -quit)"
+PAIRIP_LC="$(find "${DECOMPILED}" -path '*/com/pairip/licensecheck/LicenseClient.smali' -print -quit)"
+if [[ -n "${PAIRIP_APP}${PAIRIP_LC}" ]]; then
+    info "Disabling the PAIRIP Play licence check..."
+    python3 - "${DECOMPILED}/AndroidManifest.xml" "${PAIRIP_APP}" "${PAIRIP_LC}" << 'PYEOF' || die "PAIRIP licence patch failed"
+import re, sys
+manifest_path, app_smali, lc_smali = sys.argv[1:4]
+
+if app_smali:
+    app = open(app_smali, encoding='utf-8').read()
+    real = re.search(r'^\.super L([^;]+);', app, re.M).group(1).replace('/', '.')
+    text = open(manifest_path, encoding='utf-8').read()
+    text, n = re.subn(r'(<application\b[^>]*\bandroid:name=")com\.pairip\.application\.Application(")',
+                      r'\g<1>' + real + r'\g<2>', text, count=1)
+    if n:
+        open(manifest_path, 'w', encoding='utf-8').write(text)
+        print(f"Manifest application: com.pairip.application.Application -> {real}")
+    else:
+        print("Manifest application is not the PAIRIP wrapper, left as is")
+
+if lc_smali:
+    src = open(lc_smali, encoding='utf-8').read()
+    src, n = re.subn(
+        r'(\.method public static checkLicense\(Landroid/content/Context;\)V\n).*?(\.end method)',
+        r'\g<1>    .locals 0\n\n    return-void\n\g<2>', src, count=1, flags=re.S)
+    if not n:
+        sys.exit("LicenseClient.checkLicense(Context) not found")
+    open(lc_smali, 'w', encoding='utf-8').write(src)
+    print("LicenseClient.checkLicense() -> return-void")
+PYEOF
+    ok "PAIRIP licence check disabled"
+else
+    info "No PAIRIP licence check in this build"
+fi
+
 # ─── UHD unlock switch ───────────────────────────────────────────────────────
 #
 # F1TV_UHD_PATCHES=0 skips every device/capability spoof and render-path change
